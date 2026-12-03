@@ -45,7 +45,7 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
         run: |
           mkdir -p ~/.ssh
-          echo "$SLIM_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          echo "$SLIM_DEPLOY_KEY" | base64 -d > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
           git clone "git@github.com:${SLIM_REPO}.git" /tmp/slim
@@ -97,7 +97,7 @@ jobs:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
         run: |
           mkdir -p ~/.ssh
-          echo "$SLIM_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          echo "$SLIM_DEPLOY_KEY" | base64 -d > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
           git clone "git@github.com:${SLIM_REPO}.git" /tmp/slim
