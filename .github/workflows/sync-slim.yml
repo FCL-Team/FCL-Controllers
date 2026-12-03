@@ -1,0 +1,114 @@
+name: 同步瘦身快照
+
+on:
+  push:
+    branches: [main]
+  issues:
+    types: [closed, edited, labeled]
+  schedule:
+    # 每月 1 日 04:00 UTC 压缩为单提交快照
+    - cron: "0 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-slim
+  cancel-in-progress: true
+
+env:
+  SLIM_REPO: FCL-Team/FCL-Controllers-Slim
+  CNB_REPO: fcl-mirror/FCL-Controllers
+
+jobs:
+  sync:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安装依赖
+        run: pip install pillow
+
+      - name: 下载转换脚本
+        run: curl -fsSL "https://raw.githubusercontent.com/${SLIM_REPO}/main/tools/slim.py" -o /tmp/slim.py
+
+      - name: 生成瘦身快照
+        run: python3 /tmp/slim.py --src . --dst /tmp/out
+
+      - name: 推送到 slim 仓库
+        env:
+          SLIM_DEPLOY_KEY: ${{ secrets.SLIM_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SLIM_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          git clone "git@github.com:${SLIM_REPO}.git" /tmp/slim
+          rm -rf /tmp/slim/repo_json /tmp/slim/index.json /tmp/slim/category.json
+          cp -r /tmp/out/repo_json /tmp/out/index.json /tmp/out/category.json /tmp/slim/
+          echo "$SOURCE_SHA" > /tmp/slim/.source-commit
+          cd /tmp/slim
+          git add -A
+          if git diff --cached --quiet; then
+            echo "内容无变化"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "sync: 控制器快照 ${SOURCE_SHA:0:8}"
+          git push origin main
+
+      - name: 推送 CNB
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "缺少 CNB_TOKEN，跳过"
+            exit 0
+          fi
+          if [ ! -d /tmp/slim ]; then exit 0; fi
+          cd /tmp/slim
+          git push "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_REPO}" HEAD:main
+
+  compact:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安装依赖
+        run: pip install pillow
+
+      - name: 下载转换脚本
+        run: curl -fsSL "https://raw.githubusercontent.com/${SLIM_REPO}/main/tools/slim.py" -o /tmp/slim.py
+
+      - name: 生成瘦身快照
+        run: python3 /tmp/slim.py --src . --dst /tmp/out
+
+      - name: 重建单提交快照
+        env:
+          SLIM_DEPLOY_KEY: ${{ secrets.SLIM_DEPLOY_KEY }}
+          SOURCE_SHA: ${{ github.sha }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SLIM_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          git clone "git@github.com:${SLIM_REPO}.git" /tmp/slim
+          rm -rf /tmp/slim/repo_json /tmp/slim/index.json /tmp/slim/category.json
+          cp -r /tmp/out/repo_json /tmp/out/index.json /tmp/out/category.json /tmp/slim/
+          echo "$SOURCE_SHA" > /tmp/slim/.source-commit
+          cd /tmp/slim
+          git add -A
+          TREE=$(git write-tree)
+          COMMIT=$(git commit-tree "$TREE" -m "snapshot: 控制器快照 $(date -u +%Y-%m-%d)")
+          git push --force origin "$COMMIT:main"
+          if [ -n "$CNB_TOKEN" ]; then
+            git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/${CNB_REPO}" "$COMMIT:main"
+          fi
